@@ -122,17 +122,30 @@ function Explorer({ manifest: m, rf, outlines, reported }: { manifest: Manifest;
     return applyUrl(mm, outlines, parseHash(window.location.hash), { ...init, area: first })
   })
   // Keep the link shareable, and follow links pasted into the same tab.
+  // Browsers cap history.replaceState (Safari: 100 calls per 10 s) and throw past it, so dragging the month slider
+  // crashed the page. The address bar is written only when the link changes, at most every 250 ms, plus a last write.
   const hashRef = useRef('')
+  const lastWriteRef = useRef(0)
+  const writeTimerRef = useRef<number | undefined>(undefined)
   useEffect(() => {
     hashRef.current = toHash(s)
-    window.history.replaceState(null, '', hashRef.current)
+    const write = () => {
+      writeTimerRef.current = undefined
+      if (window.location.hash === hashRef.current) return
+      lastWriteRef.current = Date.now()
+      try { window.history.replaceState(null, '', hashRef.current) } catch { /* over the browser's limit: the next write catches up */ }
+    }
+    const wait = 250 - (Date.now() - lastWriteRef.current)
+    if (wait <= 0 && writeTimerRef.current === undefined) write()
+    else if (writeTimerRef.current === undefined) writeTimerRef.current = window.setTimeout(write, Math.max(wait, 0))
   }, [s])
+  useEffect(() => () => window.clearTimeout(writeTimerRef.current), [])
   useEffect(() => {
     const onHash = () => {
       const url = parseHash(window.location.hash)
       // A hash a link cannot carry (the skip link's #main, or a refused area) changes nothing, and the address bar goes
       // back to the current view so it can still be shared and reloaded.
-      if (isEmptyUrl(url)) window.history.replaceState(null, '', hashRef.current)
+      if (isEmptyUrl(url)) { try { window.history.replaceState(null, '', hashRef.current) } catch { /* over the browser's limit */ } }
       else dispatch({ type: 'applyUrl', manifest: m, outlines, url })
     }
     window.addEventListener('hashchange', onHash)
